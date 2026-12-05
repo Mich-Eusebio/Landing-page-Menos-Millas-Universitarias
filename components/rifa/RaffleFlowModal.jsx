@@ -6,21 +6,29 @@ import { collection, onSnapshot, runTransaction } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { CheckCircle, Copy, Loader2, X } from 'lucide-react';
 import FirebaseVars from '@/lib/FirebaseConfig';
-import { saveParticipant, saveRaffleLead, validateAndReserveTickets } from '@/lib/apis/rifaTransactions';
+import { reserveTickets, saveParticipant, saveRaffleLead } from '@/lib/apis/rifaTransactions';
 import { sendRaffleNotificationStatus, sendRafflePurchaseNotification } from '@/lib/apis/SorteoActions';
 import { compressImageForUpload } from '@/lib/compressImageForUpload';
 import { trackMetaPurchase } from '@/lib/metaPixel';
 import {
-  MAX_GALLONS, NO_CAR_GALLONS, PLANS, PREMIUM_PRICE, PREMIUM_PRICE_WEEK,
-  REGISTRATIONS_COLLECTION, TICKETS_COLLECTION, drawsForPlan, formatMoney, poolsForPlan,
-  getTodayInSantoDomingo, isPlanAvailable, prizeAmount,
+  BOARDS, DRAWS, MAX_GALLONS, NO_CAR_GALLONS, PLANS, PREMIUM_PRICE, PREMIUM_PRICE_WEEK,
+  REGISTRATIONS_COLLECTION, SALES_CLOSE_LABEL, drawsForPlan, formatMoney, isSalesOpen,
+  prizeAmount, ticketNumber,
 } from '@/lib/raffle/config';
 import { findVehicle } from '@/lib/raffle/vehicles';
-import TicketPicker, { ticketNumber } from './TicketPicker';
+import TicketPicker from './TicketPicker';
 
 const { auth, db, storage } = FirebaseVars;
 
-const STEPS = ['¿Cuánto vale tu tanque lleno?', 'Elige tu paquete', 'Tus datos', 'Tus números', 'Transferencia'];
+const STEP_TITLES = {
+  calculator: '¿Cuánto vale tu tanque lleno?',
+  package: 'Elige tu paquete',
+  data: 'Tus datos',
+  general: 'Tus números generales',
+  premium: 'Tus números premium',
+  transfer: 'Transferencia',
+};
+const NO_NUMBERS = { planId: '', general: [], premium: [] };
 
 const BANKS = {
   popular: { name: 'Banco Popular', account: '0854243391' },
@@ -34,7 +42,7 @@ const primaryClass = 'rounded-full bg-[#f5c451] px-6 py-4 font-black text-[#112b
 const secondaryClass = 'rounded-full border border-white/15 px-6 py-4 font-black text-white/80 hover:bg-white/5';
 
 // El padre monta este componente al abrir y lo oculta al cerrar, así no se pierde lo escrito.
-export default function RaffleFlowModal({ isOpen, onClose, planId, onPlanChange, today }) {
+export default function RaffleFlowModal({ isOpen, onClose, planId, onPlanChange }) {
   const dialogRef = useRef(null);
   const headingRef = useRef(null);
   const queryRef = useRef(null);
@@ -47,8 +55,8 @@ export default function RaffleFlowModal({ isOpen, onClose, planId, onPlanChange,
   const [needsGallons, setNeedsGallons] = useState(false);
   const [vehicle, setVehicle] = useState(null);
   const [form, setForm] = useState(INITIAL_FORM);
-  const [selection, setSelection] = useState({ planId: '', tickets: [] });
-  const [sold, setSold] = useState({});
+  const [selection, setSelection] = useState(NO_NUMBERS);
+  const [sold, setSold] = useState({ general: {}, premium: {} });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -57,8 +65,11 @@ export default function RaffleFlowModal({ isOpen, onClose, planId, onPlanChange,
 
   const plan = PLANS.find((item) => item.id === planId);
   // Los números elegidos solo valen para el paquete con el que se eligieron.
-  const tickets = selection.planId === planId ? selection.tickets : [];
-  const currentStep = !vehicle ? 0 : !plan ? Math.min(step, 1) : step;
+  const numbers = selection.planId === planId ? selection : NO_NUMBERS;
+  // Solo los paquetes con premium tienen el paso de números premium.
+  const steps = ['calculator', 'package', 'data', 'general', ...(plan?.premium ? ['premium'] : []), 'transfer'];
+  const currentStep = !vehicle ? 0 : !plan ? Math.min(step, 1) : Math.min(step, steps.length - 1);
+  const stepId = steps[currentStep];
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -80,17 +91,18 @@ export default function RaffleFlowModal({ isOpen, onClose, planId, onPlanChange,
 
   useEffect(() => {
     if (!isOpen) return undefined;
-    let unsubscribe = () => {};
+    let unsubscribers = [];
     let cancelled = false;
     signInAnonymously(auth)
       .then(() => {
         if (cancelled) return;
-        unsubscribe = onSnapshot(collection(db, TICKETS_COLLECTION), (snapshot) => {
-          setSold(Object.fromEntries(snapshot.docs.map((item) => [item.id, item.data()])));
-        }, (snapshotError) => console.error('Error leyendo boletos:', snapshotError));
+        unsubscribers = Object.values(BOARDS).map((board) => onSnapshot(collection(db, board.collection), (snapshot) => {
+          const taken = Object.fromEntries(snapshot.docs.map((item) => [item.id, item.data()]));
+          setSold((previous) => ({ ...previous, [board.id]: taken }));
+        }, (snapshotError) => console.error('Error leyendo tickets:', snapshotError)));
       })
       .catch((authError) => console.error('Error de autenticación:', authError));
-    return () => { cancelled = true; unsubscribe(); };
+    return () => { cancelled = true; unsubscribers.forEach((stop) => stop()); };
   }, [isOpen]);
 
   const update = (field, value) => setForm((previous) => ({ ...previous, [field]: value }));
@@ -99,7 +111,7 @@ export default function RaffleFlowModal({ isOpen, onClose, planId, onPlanChange,
   const close = () => {
     setError('');
     if (receipt) {
-      setReceipt(null); setStep(0); setForm(INITIAL_FORM); setSelection({ planId: '', tickets: [] });
+      setReceipt(null); setStep(0); setForm(INITIAL_FORM); setSelection(NO_NUMBERS);
     }
     onClose();
   };
@@ -136,7 +148,7 @@ export default function RaffleFlowModal({ isOpen, onClose, planId, onPlanChange,
 
   const submitPlan = (event) => {
     event.preventDefault();
-    if (!plan || !isPlanAvailable(plan, today)) { setError('Elige un paquete disponible.'); return; }
+    if (!plan) { setError('Elige un paquete.'); return; }
     goTo(2);
   };
 
@@ -153,17 +165,24 @@ export default function RaffleFlowModal({ isOpen, onClose, planId, onPlanChange,
     goTo(3);
   };
 
-  const submitNumbers = () => {
-    if (tickets.length !== plan.tickets) { setError(`Te faltan ${plan.tickets - tickets.length} números por elegir.`); return; }
-    goTo(4);
+  const missing = (board) => plan[board] - numbers[board].length;
+
+  const choose = (board, ids) => {
+    setError('');
+    setSelection({ ...numbers, planId, [board]: ids });
+  };
+
+  const submitNumbers = (board) => {
+    if (missing(board) !== 0) { setError(`Te faltan ${missing(board)} números ${BOARDS[board].label} por elegir.`); return; }
+    goTo(currentStep + 1);
   };
 
   const submitPayment = async (event) => {
     event.preventDefault();
-    if (tickets.length !== plan.tickets) { setError('Vuelve a tus números y complétalos.'); return; }
+    if (missing('general') !== 0 || missing('premium') !== 0) { setError('Vuelve a tus números y complétalos.'); return; }
     if (!form.proof) { setError('Sube el comprobante de tu transferencia.'); return; }
     if (!form.terms) { setError('Debes aceptar las condiciones.'); return; }
-    if (!isPlanAvailable(plan, getTodayInSantoDomingo())) { setError('Este paquete ya cerró. Elige otro.'); return; }
+    if (!isSalesOpen()) { setError(`Las ventas cerraron ${SALES_CLOSE_LABEL}`); return; }
     setError('');
     setLoading(true);
     try {
@@ -177,11 +196,14 @@ export default function RaffleFlowModal({ isOpen, onClose, planId, onPlanChange,
       const name = form.name.trim();
       const phone = form.phone.replace(/\D/g, '');
 
-      const pools = poolsForPlan(plan);
+      const groups = Object.values(BOARDS)
+        .filter((board) => numbers[board.id].length)
+        .map((board) => ({ collection: board.collection, ids: numbers[board.id] }));
+      const general = numbers.general.map(ticketNumber);
+      const premium = numbers.premium.map(ticketNumber);
 
       await runTransaction(db, async (transaction) => {
-        const copies = pools.filter((pool) => pool !== TICKETS_COLLECTION);
-        await validateAndReserveTickets(transaction, tickets, TICKETS_COLLECTION, name, submissionId, copies);
+        await reserveTickets(transaction, groups, name, submissionId);
         await saveParticipant(transaction, REGISTRATIONS_COLLECTION, {
           submission_id: `${submissionId}_general`,
           owner_name: name,
@@ -192,9 +214,9 @@ export default function RaffleFlowModal({ isOpen, onClose, planId, onPlanChange,
           plan_id: plan.id,
           plan_name: plan.name,
           plan_amount: plan.amount,
-          eligible_draws: drawsForPlan(plan),
-          ticket_pools: pools,
-          general_raffle_tickets: tickets.map(ticketNumber),
+          eligible_draws: drawsForPlan(plan).map((draw) => draw.id),
+          general_raffle_tickets: general,
+          premium_raffle_tickets: premium,
           bankSelection: form.bank,
           comprobanteUrl,
           comprobante_path: proofPath,
@@ -207,8 +229,8 @@ export default function RaffleFlowModal({ isOpen, onClose, planId, onPlanChange,
       });
 
       trackMetaPurchase({ submissionId, value: plan.amount });
-      setReceipt({ name, numbers: tickets.map(ticketNumber) });
-      notify({ name, phone, planName: plan.name, tickets, submissionId });
+      setReceipt({ name, general, premium });
+      notify({ name, phone, planName: plan.name, general: numbers.general, premium: numbers.premium, submissionId });
     } catch (submitError) {
       console.error('Error al registrar la compra:', submitError);
       setError(submitError.message?.includes('ya no está disponible')
@@ -229,14 +251,14 @@ export default function RaffleFlowModal({ isOpen, onClose, planId, onPlanChange,
       <div className="p-6 sm:p-8">
         <div className="flex items-start justify-between gap-4">
           <div>
-            {!receipt && <p className="text-xs font-black uppercase tracking-[0.2em] text-blue-300">Paso {currentStep + 1} de {STEPS.length}</p>}
+            {!receipt && <p className="text-xs font-black uppercase tracking-[0.2em] text-blue-300">Paso {currentStep + 1} de {steps.length}</p>}
             <h2 id="raffle-modal-title" ref={headingRef} tabIndex={-1} className="mt-2 text-2xl font-black outline-none sm:text-3xl">
-              {receipt ? 'Tu participación quedó registrada' : STEPS[currentStep]}
+              {receipt ? 'Tu participación quedó registrada' : STEP_TITLES[stepId]}
             </h2>
           </div>
           <button type="button" onClick={close} disabled={loading} aria-label="Cerrar" className="rounded-full p-2 text-white/60 hover:bg-white/10 hover:text-white"><X className="h-6 w-6" aria-hidden="true" /></button>
         </div>
-        {!receipt && <div aria-hidden="true" className="mt-5 flex gap-1.5">{STEPS.map((title, index) => <div key={title} className={`h-1.5 flex-1 rounded-full ${index <= currentStep ? 'bg-[#f5c451]' : 'bg-white/10'}`} />)}</div>}
+        {!receipt && <div aria-hidden="true" className="mt-5 flex gap-1.5">{steps.map((id, index) => <div key={id} className={`h-1.5 flex-1 rounded-full ${index <= currentStep ? 'bg-[#f5c451]' : 'bg-white/10'}`} />)}</div>}
 
         <div className="mt-6 space-y-5">
           {error && <p role="alert" className="rounded-xl border border-red-400/30 bg-red-500/10 p-4 text-sm font-bold text-red-200">{error}</p>}
@@ -244,10 +266,10 @@ export default function RaffleFlowModal({ isOpen, onClose, planId, onPlanChange,
           {receipt ? (
             <div className="space-y-5 text-center">
               <CheckCircle className="mx-auto h-16 w-16 text-emerald-400" aria-hidden="true" />
-              <p className="leading-7 text-blue-100/80">Gracias, {receipt.name}. Tus números: {receipt.numbers.join(', ')}. Te llega la confirmación por WhatsApp.</p>
+              <p className="leading-7 text-blue-100/80">Gracias, {receipt.name}. Tus números generales: {receipt.general.join(', ')}.{receipt.premium.length > 0 && ` Tus números premium: ${receipt.premium.join(', ')}.`} Te llega la confirmación por WhatsApp.</p>
               <button type="button" onClick={close} className={`${primaryClass} w-full`}>Cerrar</button>
             </div>
-          ) : currentStep === 0 ? (
+          ) : stepId === 'calculator' ? (
             <>
               <form onSubmit={calculate} className="space-y-4" noValidate>
                 <label className="block">
@@ -278,44 +300,41 @@ export default function RaffleFlowModal({ isOpen, onClose, planId, onPlanChange,
                     {vehicle.source && <a href={vehicle.source} target="_blank" rel="noopener noreferrer" className="inline-block text-sm font-bold text-blue-300 underline">Ver la fuente del dato</a>}
                     <p className="text-sm text-blue-100/70">Esto es lo que podrías ganar:</p>
                     <ul className="space-y-2">
-                      {PLANS.map((item) => <li key={item.id} className="flex flex-wrap justify-between gap-2 border-b border-white/10 pb-2"><span>{item.name}: {item.tanks} {item.tanks === 1 ? 'tanque' : 'tanques'}</span><strong className="text-[#f5c451]">{formatMoney(prizeAmount(item.tanks, vehicle.gallons))}</strong></li>)}
+                      {DRAWS.map((draw) => <li key={draw.id} className="flex flex-wrap justify-between gap-2 border-b border-white/10 pb-2"><span>{draw.name}, {draw.label}{draw.board === 'premium' ? ' (Impacto y Extra)' : ''}</span><strong className="text-[#f5c451]">{formatMoney(prizeAmount(draw.tanks, vehicle.gallons))}</strong></li>)}
                     </ul>
-                    <button type="button" onClick={() => goTo(plan && isPlanAvailable(plan, today) ? 2 : 1)} className={`${primaryClass} w-full`}>{plan ? `Continuar con ${plan.name}` : 'Elegir mi paquete'}</button>
+                    <button type="button" onClick={() => goTo(plan ? 2 : 1)} className={`${primaryClass} w-full`}>{plan ? `Continuar con ${plan.name}` : 'Elegir mi paquete'}</button>
                   </div>
                 )}
               </div>
               <p className="text-xs leading-5 text-blue-100/50">Calculado con el precio de la gasolina premium: RD${PREMIUM_PRICE.toFixed(2)} por galón, semana {PREMIUM_PRICE_WEEK}. La capacidad del tanque es aproximada. Máximo {MAX_GALLONS} galones por tanque. ¿No tienes carro? Recibes el equivalente en efectivo de un tanque de {NO_CAR_GALLONS} galones.</p>
             </>
-          ) : currentStep === 1 ? (
+          ) : stepId === 'package' ? (
             <form onSubmit={submitPlan} className="space-y-5" noValidate>
               <fieldset className="space-y-3">
                 <legend className="sr-only">Paquete de millas</legend>
-                {PLANS.map((item) => {
-                  const available = isPlanAvailable(item, today);
-                  return (
-                    <label key={item.id} className={`flex items-start gap-4 rounded-2xl border-2 p-5 focus-within:ring-4 focus-within:ring-blue-400/40 ${available ? 'cursor-pointer' : 'cursor-not-allowed opacity-40'} ${planId === item.id ? 'border-[#f5c451] bg-[#f5c451]/10' : 'border-white/10 hover:border-blue-400'}`}>
-                      <input type="radio" name="raffle-plan" value={item.id} checked={planId === item.id} disabled={!available} onChange={() => { setError(''); onPlanChange(item.id); }} className="mt-1 h-5 w-5 shrink-0 accent-[#f5c451]" />
-                      <span className="flex-1">
-                        <span className="flex flex-wrap justify-between gap-2 text-lg font-black"><span>{item.name}</span><span>{formatMoney(item.amount)}</span></span>
-                        <span className="mt-1 block text-sm text-blue-100/70">{item.tickets} {item.tickets === 1 ? 'boleto' : 'boletos'}. Puedes ganar {formatMoney(prizeAmount(item.tanks, vehicle.gallons))}. {available ? `Sorteo: ${item.drawLabel}.` : 'Cerrado.'}</span>
-                      </span>
-                    </label>
-                  );
-                })}
+                {PLANS.map((item) => (
+                  <label key={item.id} className={`flex cursor-pointer items-start gap-4 rounded-2xl border-2 p-5 focus-within:ring-4 focus-within:ring-blue-400/40 ${planId === item.id ? 'border-[#f5c451] bg-[#f5c451]/10' : 'border-white/10 hover:border-blue-400'}`}>
+                    <input type="radio" name="raffle-plan" value={item.id} checked={planId === item.id} onChange={() => { setError(''); onPlanChange(item.id); }} className="mt-1 h-5 w-5 shrink-0 accent-[#f5c451]" />
+                    <span className="flex-1">
+                      <span className="flex flex-wrap justify-between gap-2 text-lg font-black"><span>{item.name}</span><span>{formatMoney(item.amount)}</span></span>
+                      <span className="mt-1 block text-sm text-blue-100/70">{ticketSummary(item)}. Puedes ganar hasta {formatMoney(prizeAmount(item.premium ? 5 : 3, vehicle.gallons))} en un sorteo.</span>
+                    </span>
+                  </label>
+                ))}
               </fieldset>
               <div className="flex gap-3"><button type="button" onClick={() => goTo(0)} className={secondaryClass}>Atrás</button><button type="submit" className={`${primaryClass} flex-1`}>Continuar</button></div>
             </form>
-          ) : currentStep === 2 ? (
+          ) : stepId === 'data' ? (
             <form onSubmit={submitData} className="space-y-4" noValidate>
               <p className="text-sm font-bold text-[#f5c451]">{plan.name}: {formatMoney(plan.amount)}</p>
               <label className="block"><span className="mb-2 block text-sm font-black">Nombre completo</span><input ref={nameRef} autoFocus type="text" autoComplete="name" value={form.name} onChange={(event) => update('name', event.target.value)} className={inputClass} /></label>
               <label className="block"><span className="mb-2 block text-sm font-black">Teléfono con WhatsApp</span><input ref={phoneRef} type="tel" autoComplete="tel" value={form.phone} onChange={(event) => update('phone', event.target.value)} placeholder="809 555 1234" className={inputClass} /></label>
               <div className="flex gap-3"><button type="button" onClick={() => goTo(1)} className={secondaryClass}>Atrás</button><button type="submit" className={`${primaryClass} flex-1`}>Elegir mis números</button></div>
             </form>
-          ) : currentStep === 3 ? (
+          ) : stepId === 'general' || stepId === 'premium' ? (
             <>
-              <TicketPicker sold={sold} selected={tickets} limit={plan.tickets} onChange={(next) => { setError(''); setSelection({ planId, tickets: next }); }} />
-              <div className="flex gap-3"><button type="button" onClick={() => goTo(2)} className={secondaryClass}>Atrás</button><button type="button" onClick={submitNumbers} className={`${primaryClass} flex-1`}>Ir a pagar</button></div>
+              <TicketPicker key={stepId} board={BOARDS[stepId]} sold={sold[stepId]} selected={numbers[stepId]} limit={plan[stepId]} onChange={(next) => choose(stepId, next)} />
+              <div className="flex gap-3"><button type="button" onClick={() => goTo(currentStep - 1)} className={secondaryClass}>Atrás</button><button type="button" onClick={() => submitNumbers(stepId)} className={`${primaryClass} flex-1`}>{steps[currentStep + 1] === 'premium' ? 'Elegir mis números premium' : 'Ir a pagar'}</button></div>
             </>
           ) : (
             <form onSubmit={submitPayment} className="space-y-5" noValidate>
@@ -332,8 +351,8 @@ export default function RaffleFlowModal({ isOpen, onClose, planId, onPlanChange,
               <label className="block"><span className="mb-2 block text-sm font-black">Comprobante de la transferencia (imagen)</span><input type="file" accept="image/*" onChange={(event) => update('proof', event.target.files?.[0] || null)} className={`${inputClass} file:mr-3 file:rounded-full file:border-0 file:bg-blue-600 file:px-4 file:py-2 file:font-bold file:text-white`} /></label>
               {form.proof && <p role="status" className="text-sm text-emerald-300">Archivo elegido: {form.proof.name}</p>}
               <label className="block"><span className="mb-2 block text-sm font-black">¿Por qué me apoyas? (opcional)</span><textarea rows={2} value={form.reason} onChange={(event) => update('reason', event.target.value)} className={inputClass} /></label>
-              <label className="flex items-start gap-3 text-sm leading-6 text-blue-100/80"><input type="checkbox" checked={form.terms} onChange={(event) => update('terms', event.target.checked)} className="mt-1 h-5 w-5 shrink-0" />Acepto que mi aporte apoya la meta universitaria de Michael, que no es reembolsable y que si no reclamo el premio en 48 horas se elegirá otro ganador.</label>
-              <div className="flex gap-3"><button type="button" onClick={() => goTo(3)} disabled={loading} className={secondaryClass}>Atrás</button><button type="submit" disabled={loading} className={`${primaryClass} flex flex-1 items-center justify-center gap-2`}>{loading && <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />}{loading ? 'Registrando…' : 'Confirmar'}</button></div>
+              <label className="flex items-start gap-3 text-sm leading-6 text-blue-100/80"><input type="checkbox" checked={form.terms} onChange={(event) => update('terms', event.target.checked)} className="mt-1 h-5 w-5 shrink-0" />Acepto que mi aporte apoya la meta universitaria de Michael, que no es reembolsable, que cada persona puede ganar un solo premio general y que si no reclamo el premio en 48 horas se elegirá otro ganador.</label>
+              <div className="flex gap-3"><button type="button" onClick={() => goTo(currentStep - 1)} disabled={loading} className={secondaryClass}>Atrás</button><button type="submit" disabled={loading} className={`${primaryClass} flex flex-1 items-center justify-center gap-2`}>{loading && <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />}{loading ? 'Registrando…' : 'Confirmar'}</button></div>
             </form>
           )}
         </div>
@@ -341,6 +360,8 @@ export default function RaffleFlowModal({ isOpen, onClose, planId, onPlanChange,
     </dialog>
   );
 }
+
+const ticketSummary = (plan) => `${plan.general} ${plan.general === 1 ? 'ticket general' : 'tickets generales'}${plan.premium ? ` y ${plan.premium} ${plan.premium === 1 ? 'ticket premium' : 'tickets premium'}` : ''}`;
 
 // Primero busca en internet; si la búsqueda falla, usa la tabla local.
 async function lookupVehicle(query) {
@@ -382,13 +403,13 @@ function CopyRow({ label, value }) {
 }
 
 // Confirmación por WhatsApp en segundo plano; el registro ya quedó guardado.
-async function notify({ name, phone, planName, tickets, submissionId }) {
+async function notify({ name, phone, planName, general, premium, submissionId }) {
   let wasNotified = false;
   try {
     const response = await fetch('/api/whatsapp/send', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nombre: name, telefono: phone.length === 10 ? `1${phone}` : phone, plan: planName, ticketsGeneral: tickets, submissionId }),
+      body: JSON.stringify({ nombre: name, telefono: phone.length === 10 ? `1${phone}` : phone, plan: planName, ticketsGeneral: general, ticketsPremium: premium, submissionId }),
     });
     wasNotified = Boolean((await response.json())?.success);
   } catch (notifyError) {

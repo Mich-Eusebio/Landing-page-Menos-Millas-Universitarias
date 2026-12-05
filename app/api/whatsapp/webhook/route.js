@@ -92,6 +92,7 @@ async function sendTicketsReminder(phoneNumber, uid) {
     console.log(`🔍 Buscando datos para ${phoneNumber}${uid ? ` con UID: ${uid}` : ''}...`);
 
     const allTickets = [];
+    const premiumTickets = [];
     let planName = '';
     let submissionId = uid || '';
     let nombre = '';
@@ -118,6 +119,9 @@ async function sendTicketsReminder(phoneNumber, uid) {
       if (data.general_raffle_tickets) {
         allTickets.push(...data.general_raffle_tickets.map(t => `general-${t.toString().padStart(4, '0')}`));
       }
+      if (data.premium_raffle_tickets) {
+        premiumTickets.push(...data.premium_raffle_tickets.map(t => `premium-${t.toString().padStart(4, '0')}`));
+      }
     } else {
       console.log('⚠️ No se proporcionó UID, enviando mensaje de validación manual');
       await sendGenericText({
@@ -133,7 +137,7 @@ async function sendTicketsReminder(phoneNumber, uid) {
       nombre,
       telefono: phoneNumber,
       plan: planName,
-      ticketsPremium: [],
+      ticketsPremium: premiumTickets,
       ticketsGeneral: allTickets,
       submissionId: uid ? `${uid}_general` : ''
     });

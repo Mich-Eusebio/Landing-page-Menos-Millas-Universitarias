@@ -23,7 +23,7 @@ const dateTime = (value) => new Date(value).toLocaleString('es-DO', { timeZone: 
 function whatsAppLink(winner) {
   const digits = winner.phone.replace(/\D/g, '');
   const phone = digits.length === 10 ? `1${digits}` : digits;
-  const message = `¡Hola ${winner.userName}! Tu boleto ${winner.ticketNumber} ganó la ${winner.premio}: ${formatMoney(winner.prize_amount)}. ¡Felicidades! Tienes 48 horas para reclamarlo.`;
+  const message = `¡Hola ${winner.userName}! Tu ticket ${winner.ticketNumber} ganó la ${winner.premio}: ${formatMoney(winner.prize_amount)}. ¡Felicidades! Tienes 48 horas para reclamarlo.`;
   return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
 }
 
@@ -112,8 +112,8 @@ export default function SorteoPage() {
             {pending && (
               <section aria-labelledby="confirm-title" className={`${cardClass} space-y-4 border-[#f5c451]`}>
                 <h2 id="confirm-title" ref={confirmRef} tabIndex={-1} className="text-2xl font-black outline-none">¿Sortear ahora la {pending.name}?</h2>
-                {data.today < pending.drawDate && <p className="font-bold text-[#f5c451]">Atención: la fecha de este sorteo es el {pending.drawLabel} y todavía no ha llegado.</p>}
-                <p>El boleto ganador quedará deshabilitado y no participará en los sorteos siguientes.</p>
+                {data.today < pending.date && <p className="font-bold text-[#f5c451]">Atención: la fecha de este sorteo es el {pending.label} y todavía no ha llegado.</p>}
+                <p>{pending.board === 'general' ? 'El ticket ganador quedará deshabilitado y esa persona no podrá ganar otro premio general.' : 'Participan solo los tickets premium. Ganar un premio general no excluye a nadie.'}</p>
                 <div className="flex flex-wrap gap-3"><button type="button" onClick={confirmDraw} className={primaryClass}>Confirmar sorteo</button><button type="button" onClick={() => setPending(null)} className={secondaryClass}>Cancelar</button></div>
               </section>
             )}
@@ -121,7 +121,7 @@ export default function SorteoPage() {
             {result && (
               <section aria-labelledby="result-title" className={`${cardClass} space-y-3 text-center`}>
                 <Trophy className="mx-auto h-14 w-14 text-[#f5c451]" aria-hidden="true" />
-                <h2 id="result-title" ref={resultRef} tabIndex={-1} className="text-3xl font-black outline-none">Ganó {result.userName} con el boleto {result.ticketNumber}</h2>
+                <h2 id="result-title" ref={resultRef} tabIndex={-1} className="text-3xl font-black outline-none">Ganó {result.userName} con el ticket {result.board} {result.ticketNumber}</h2>
                 <p className="text-xl">{result.premio}: {formatMoney(result.prize_amount)}</p>
               </section>
             )}
@@ -132,7 +132,7 @@ export default function SorteoPage() {
                 return (
                   <section key={draw.id} aria-labelledby={draw.id} className={`${cardClass} space-y-3`}>
                     <h2 id={draw.id} className="text-2xl font-black">{draw.name}</h2>
-                    <p className="text-white/70">Fecha: {draw.drawLabel}. Boletos que participan: {state.eligible}. {state.winnerId ? 'Ya tiene ganador.' : 'Sin ganador todavía.'}</p>
+                    <p className="text-white/70">Fecha: {draw.label}. Tickets que participan: {state.eligible}. {state.winnerId ? 'Ya tiene ganador.' : 'Sin ganador todavía.'}</p>
                     <button type="button" onClick={() => { setError(''); setPending(draw); }} disabled={busy || spinning || Boolean(state.winnerId) || state.eligible === 0} className={primaryClass}>Sortear {draw.name.toLowerCase()}</button>
                   </section>
                 );
@@ -144,7 +144,7 @@ export default function SorteoPage() {
               {data.winners.length === 0 && <p className="text-white/60">Todavía no hay ganadores.</p>}
               {data.winners.map((winner) => (
                 <article key={winner.id} className={`${cardClass} space-y-3`}>
-                  <h3 className="text-xl font-black">{winner.userName}, boleto {winner.ticketNumber}</h3>
+                  <h3 className="text-xl font-black">{winner.userName}, ticket {winner.board} {winner.ticketNumber}</h3>
                   <p className="text-white/70">{winner.premio}: {formatMoney(winner.prize_amount)}. Paquete: {winner.PlanMilla}. {winner.status === 'Pendiente' && `Puede reclamar hasta el ${dateTime(winner.expiration_date)}`}</p>
                   <label className="block"><span className="mb-2 block text-sm font-black">Estado del premio de {winner.userName}</span>
                     <select value={winner.status} disabled={busy} onChange={(event) => changeStatus(winner, event.target.value)} className={inputClass}>

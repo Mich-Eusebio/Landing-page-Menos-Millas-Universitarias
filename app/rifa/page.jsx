@@ -1,4 +1,4 @@
-import { getTodayInSantoDomingo } from '@/lib/raffle/config';
+import { isSalesOpen } from '@/lib/raffle/config';
 import RifaClient from './RifaClient';
 
 export const dynamic = 'force-dynamic';
@@ -9,5 +9,5 @@ export const metadata = {
 };
 
 export default function Page() {
-  return <RifaClient today={getTodayInSantoDomingo()} />;
+  return <RifaClient salesOpen={isSalesOpen()} />;
 }
