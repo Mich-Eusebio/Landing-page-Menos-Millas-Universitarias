@@ -304,7 +304,7 @@ export default function HomeClient({ campaignProgress, locale = "es" }) {
         </div>
       </section>
 
-      <section className="px-5 py-20 sm:px-8 sm:py-28">
+      <section id="transparencia" className="px-5 py-20 sm:px-8 sm:py-28">
         <div className="mx-auto max-w-6xl">
           <SectionHeading eyebrow={copy.transparencyEyebrow} title={copy.transparencyTitle} subtitle={copy.transparencySubtitle} />
           <div className="mt-12 grid gap-6 lg:grid-cols-[.9fr_1.1fr]">

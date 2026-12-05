@@ -97,7 +97,10 @@ async function sendTicketsReminder(phoneNumber, uid) {
     let nombre = '';
 
     if (uid) {
-      const generalSnap = await adminDb.doc(`rifas/v2/general_registrations/${uid}_general`).get();
+      let generalSnap = await adminDb.doc(`rifas/v3/general_registrations/${uid}_general`).get();
+      if (!generalSnap.exists) {
+        generalSnap = await adminDb.doc(`rifas/v2/general_registrations/${uid}_general`).get();
+      }
 
       if (!generalSnap.exists) {
         console.log('⚠️ No se encontraron registros para UID:', uid);
