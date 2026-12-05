@@ -91,7 +91,7 @@ export default function SorteoPage() {
   return (
     <main className="min-h-screen bg-slate-950 px-4 py-10 text-white">
       <div className="mx-auto max-w-3xl space-y-8">
-        <h1 ref={titleRef} tabIndex={-1} className="text-4xl font-black outline-none">Sorteo de tanques llenos</h1>
+        <h1 ref={titleRef} tabIndex={-1} className="text-4xl font-black outline-none">¿Quién se lleva el tanque lleno?</h1>
         {error && <p role="alert" className="rounded-xl border border-red-400/30 bg-red-500/10 p-4 font-bold text-red-200">{error}</p>}
         <p role="status" className="font-bold text-emerald-300">{notice}</p>
 
