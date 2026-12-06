@@ -9,7 +9,8 @@ export async function GET(request, { params }) {
   // 1. Check local static network urls
   const staticUrl = socialNetworks[code];
   if (staticUrl) {
-    return NextResponse.redirect(staticUrl);
+    // 'rifa' es una ruta relativa; redirect() exige una URL absoluta.
+    return NextResponse.redirect(new URL(staticUrl, request.url));
   }
 
   // 2. Query company-sponsors collection in Firestore
