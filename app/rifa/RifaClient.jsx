@@ -86,7 +86,7 @@ export default function RifaClient({ salesOpen }) {
               <a href="#paquetes" className="font-bold text-blue-300 underline underline-offset-4">Ver paquetes</a>
             </div>
           </div>
-          <img src="/imagen%20Michael%20Eusebio%20con%20baston%20sin%20fondo.png" alt="Michael Eusebio sonriendo, con su bastón blanco" className="mx-auto aspect-[4/5] w-full max-w-sm rounded-[2rem] bg-white object-contain object-bottom shadow-2xl" />
+          <img src="/imagen%20Michael%20Eusebio%20con%20baston%20sin%20fondo.png" alt="Michael Eusebio sonriendo, con su bastón blanco" className="mx-auto aspect-[4/5] w-full max-w-sm object-contain object-bottom drop-shadow-2xl" />
         </div>
       </header>
 
