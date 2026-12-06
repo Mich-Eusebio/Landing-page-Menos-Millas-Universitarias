@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Loader2, MessageSquare, Trophy } from 'lucide-react';
-import { loadDraws, runDraw, updateWinner } from '@/lib/apis/SorteoTanques';
+import { loadDraws, needsPassword, runDraw, updateWinner } from '@/lib/apis/SorteoTanques';
 import { DRAWS, formatMoney } from '@/lib/raffle/config';
 
 const STATUS_LABELS = {
@@ -29,6 +29,7 @@ function whatsAppLink(winner) {
 
 export default function SorteoPage() {
   const [secret, setSecret] = useState('');
+  const [passwordRequired, setPasswordRequired] = useState(null);
   const [data, setData] = useState(null);
   const [pending, setPending] = useState(null);
   const [spinning, setSpinning] = useState(false);
@@ -41,6 +42,19 @@ export default function SorteoPage() {
   const resultRef = useRef(null);
   const loggedIn = Boolean(data);
 
+  // En local con CLOUD_ENVIROMENT=0 no hay clave: se entra directo.
+  useEffect(() => {
+    let active = true;
+    needsPassword().then(async (required) => {
+      if (active) setPasswordRequired(required);
+      if (!required && active) {
+        const response = await loadDraws('');
+        if (active && response.ok) setData({ ...response.state, today: response.today });
+        else if (active) setError(response.error);
+      }
+    });
+    return () => { active = false; };
+  }, []);
   useEffect(() => { if (loggedIn) titleRef.current?.focus(); }, [loggedIn]);
   useEffect(() => { if (pending) confirmRef.current?.focus(); }, [pending]);
   useEffect(() => { if (result) resultRef.current?.focus(); }, [result]);
@@ -95,7 +109,11 @@ export default function SorteoPage() {
         {error && <p role="alert" className="rounded-xl border border-red-400/30 bg-red-500/10 p-4 font-bold text-red-200">{error}</p>}
         <p role="status" className="font-bold text-emerald-300">{notice}</p>
 
-        {!data ? (
+        {!data && passwordRequired === null ? (
+          <p role="status" className="font-bold">Cargando…</p>
+        ) : !data && !passwordRequired ? (
+          error ? null : <p role="status" className="font-bold">Cargando los sorteos…</p>
+        ) : !data ? (
           <form onSubmit={enter} className={`${cardClass} space-y-4`}>
             <label className="block"><span className="mb-2 block font-black">Clave del sorteo</span><input type="password" autoFocus autoComplete="current-password" value={secret} onChange={(event) => setSecret(event.target.value)} className={inputClass} /></label>
             <button type="submit" disabled={!secret} aria-disabled={busy} className={primaryClass}>{busy ? 'Entrando…' : 'Entrar'}</button>
